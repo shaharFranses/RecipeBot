@@ -10,7 +10,7 @@ from fastapi.responses import PlainTextResponse
 
 import storage
 import whatsapp
-from extract import Recipe, extract_recipe
+from extract import GeminiBusy, Recipe, extract_recipe
 from reel import Reel, ReelError, fetch_reel, find_instagram_url
 
 log = logging.getLogger("recipebot")
@@ -94,6 +94,12 @@ def save_and_reply(sender: str, reel: Reel) -> None:
 def safe_handle(sender: str, text: str) -> None:
     try:
         handle_message(sender, text)
+    except GeminiBusy:
+        log.warning("Gemini busy for message from %s", sender)
+        try:
+            whatsapp.send_text(sender, "🤖 שירות ה-AI עמוס כרגע. נסי לשלוח את הקישור שוב בעוד כמה דקות.")
+        except Exception:
+            log.exception("could not send busy message")
     except Exception:
         log.exception("failed handling message from %s", sender)
         try:
