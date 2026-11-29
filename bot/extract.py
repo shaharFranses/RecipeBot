@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import time
 
 from google import genai
@@ -14,42 +13,13 @@ from reel import Reel
 
 log = logging.getLogger("recipebot")
 
-# Google retires model names often. Unless GEMINI_MODEL is set, use the newest
-# "flash" models this API key can use, so the bot doesn't break when one is retired.
-FALLBACK_MODELS = ["gemini-3.8-flash"]
-_SKIP = ("preview", "exp", "tts", "image", "live", "audio", "thinking", "embedding", "8b")
-_models_cache: list[str] | None = None
+# The Gemini model to use. When Google retires it, set GEMINI_MODEL in Render
+# (no code change needed) or update this line.
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 
 
 class GeminiBusy(Exception):
-    """Gemini stayed overloaded (503/429) on every model we tried."""
-
-
-def _version(name: str) -> tuple:
-    m = re.search(r"gemini-(\d+(?:\.\d+)?)", name)
-    return tuple(int(x) for x in m.group(1).split(".")) if m else (0,)
-
-
-def pick_models(client: genai.Client) -> list[str]:
-    """Models to try, best first: newest plain flash models, then "lite" ones as backup."""
-    global _models_cache
-    if os.environ.get("GEMINI_MODEL"):
-        return [os.environ["GEMINI_MODEL"]]
-    if _models_cache:
-        return _models_cache
-    names: list[str] = []
-    try:
-        for m in client.models.list():
-            name = (m.name or "").removeprefix("models/")
-            actions = getattr(m, "supported_actions", None) or []
-            if "flash" in name and not any(x in name for x in _SKIP) and (not actions or "generateContent" in actions):
-                names.append(name)
-    except Exception:
-        log.exception("could not list Gemini models")
-    names.sort(key=lambda n: ("lite" in n, tuple(-x for x in _version(n)), len(n)))
-    _models_cache = names[:4] or FALLBACK_MODELS
-    log.info("Gemini models to try: %s", _models_cache)
-    return _models_cache
+    """Gemini stayed overloaded (503/429) after a few tries."""
 
 
 def _status(e: Exception) -> int:
@@ -103,26 +73,16 @@ def _upload_video(client: genai.Client, path) -> types.File:
 
 
 def _generate(client: genai.Client, contents: list, config):
-    """Try each model a few times; Gemini often answers 503 "high demand" for a short while."""
-    last: Exception | None = None
-    for model in pick_models(client):
-        for attempt, wait in enumerate((0, 4, 12)):
-            time.sleep(wait)
-            try:
-                return client.models.generate_content(model=model, contents=contents, config=config)
-            except Exception as e:
-                code = _status(e)
-                last = e
-                if code in (429, 500, 503):
-                    log.warning("Gemini %s busy (%s), attempt %d", model, code, attempt + 1)
-                    continue
-                if code == 404:
-                    log.warning("Gemini model %s not available, trying next", model)
-                    break
+    """Gemini often answers 503 "high demand" for a short while, so try a few times."""
+    for wait in (0, 4, 12):
+        time.sleep(wait)
+        try:
+            return client.models.generate_content(model=MODEL, contents=contents, config=config)
+        except Exception as e:
+            if _status(e) not in (429, 500, 503):
                 raise
-    if last is not None and _status(last) in (429, 500, 503):
-        raise GeminiBusy(str(last)) from last
-    raise last or RuntimeError("no Gemini model available")
+            log.warning("Gemini busy (%s), retrying", _status(e))
+    raise GeminiBusy("Gemini stayed busy")
 
 
 def extract_recipe(reel: Reel) -> Recipe:
