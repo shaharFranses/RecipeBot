@@ -14,11 +14,15 @@ from reel import Reel
 
 log = logging.getLogger("recipebot")
 
-# Google retires model names often. Unless GEMINI_MODEL is set, pick the newest
-# plain "flash" model this API key can use, so the bot doesn't break when one is retired.
-FALLBACK_MODEL = "gemini-3.8-flash"
-_SKIP = ("lite", "preview", "exp", "tts", "image", "live", "audio", "thinking", "embedding", "8b")
-_model_cache: str | None = None
+# Google retires model names often. Unless GEMINI_MODEL is set, use the newest
+# "flash" models this API key can use, so the bot doesn't break when one is retired.
+FALLBACK_MODELS = ["gemini-3.8-flash"]
+_SKIP = ("preview", "exp", "tts", "image", "live", "audio", "thinking", "embedding", "8b")
+_models_cache: list[str] | None = None
+
+
+class GeminiBusy(Exception):
+    """Gemini stayed overloaded (503/429) on every model we tried."""
 
 
 def _version(name: str) -> tuple:
@@ -26,26 +30,30 @@ def _version(name: str) -> tuple:
     return tuple(int(x) for x in m.group(1).split(".")) if m else (0,)
 
 
-def pick_model(client: genai.Client) -> str:
-    global _model_cache
+def pick_models(client: genai.Client) -> list[str]:
+    """Models to try, best first: newest plain flash models, then "lite" ones as backup."""
+    global _models_cache
     if os.environ.get("GEMINI_MODEL"):
-        return os.environ["GEMINI_MODEL"]
-    if _model_cache:
-        return _model_cache
+        return [os.environ["GEMINI_MODEL"]]
+    if _models_cache:
+        return _models_cache
+    names: list[str] = []
     try:
-        names = []
         for m in client.models.list():
             name = (m.name or "").removeprefix("models/")
             actions = getattr(m, "supported_actions", None) or []
             if "flash" in name and not any(x in name for x in _SKIP) and (not actions or "generateContent" in actions):
                 names.append(name)
-        if names:
-            _model_cache = max(names, key=lambda n: (_version(n), -len(n)))
     except Exception:
         log.exception("could not list Gemini models")
-    _model_cache = _model_cache or FALLBACK_MODEL
-    log.info("using Gemini model %s", _model_cache)
-    return _model_cache
+    names.sort(key=lambda n: ("lite" in n, tuple(-x for x in _version(n)), len(n)))
+    _models_cache = names[:4] or FALLBACK_MODELS
+    log.info("Gemini models to try: %s", _models_cache)
+    return _models_cache
+
+
+def _status(e: Exception) -> int:
+    return getattr(e, "code", None) or getattr(e, "status_code", None) or 0
 
 
 class Ingredient(BaseModel):
@@ -94,6 +102,29 @@ def _upload_video(client: genai.Client, path) -> types.File:
     return f
 
 
+def _generate(client: genai.Client, contents: list, config):
+    """Try each model a few times; Gemini often answers 503 "high demand" for a short while."""
+    last: Exception | None = None
+    for model in pick_models(client):
+        for attempt, wait in enumerate((0, 4, 12)):
+            time.sleep(wait)
+            try:
+                return client.models.generate_content(model=model, contents=contents, config=config)
+            except Exception as e:
+                code = _status(e)
+                last = e
+                if code in (429, 500, 503):
+                    log.warning("Gemini %s busy (%s), attempt %d", model, code, attempt + 1)
+                    continue
+                if code == 404:
+                    log.warning("Gemini model %s not available, trying next", model)
+                    break
+                raise
+    if last is not None and _status(last) in (429, 500, 503):
+        raise GeminiBusy(str(last)) from last
+    raise last or RuntimeError("no Gemini model available")
+
+
 def extract_recipe(reel: Reel) -> Recipe:
     client = _client()
     contents: list = []
@@ -102,16 +133,13 @@ def extract_recipe(reel: Reel) -> Recipe:
         uploaded = _upload_video(client, reel.video_path)
         contents.append(uploaded)
     contents.append(PROMPT.format(caption=reel.caption or "(אין כיתוב)"))
+    config = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=Recipe,
+        temperature=0.2,
+    )
     try:
-        resp = client.models.generate_content(
-            model=pick_model(client),
-            contents=contents,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=Recipe,
-                temperature=0.2,
-            ),
-        )
+        resp = _generate(client, contents, config)
     finally:
         if uploaded:
             try:
