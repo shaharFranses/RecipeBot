@@ -39,3 +39,11 @@ In Meta → **WhatsApp → Configuration → Webhook → Edit**:
 
 ## 6. Try it
 Michal sends a reel link to the test number on WhatsApp. The first reply after a quiet period can take ~30 seconds while Render's free server wakes up.
+
+## Telegram (instead of, or alongside, WhatsApp)
+No business account or phone number needed.
+1. In Telegram, open **@BotFather** → send `/newbot` → pick a name (e.g. "Michal Recipes") and a username ending in `bot`. Copy the **token** it gives you.
+2. In Render → Environment, add `TELEGRAM_TOKEN` = that token → **Save, rebuild and deploy**. The bot registers its Telegram webhook by itself.
+3. Michal (and you) open the bot in Telegram and send any message. The bot replies with your **user id**.
+4. In Render, add `ALLOWED_TELEGRAM_IDS` = those ids, comma-separated → Save and deploy.
+5. Send a reel link to the bot.
