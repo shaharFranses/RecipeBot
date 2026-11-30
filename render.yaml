@@ -24,5 +24,9 @@ services:
         generateValue: true
       - key: ALLOWED_NUMBERS
         sync: false
+      - key: TELEGRAM_TOKEN
+        sync: false
+      - key: ALLOWED_TELEGRAM_IDS
+        sync: false
       - key: SITE_URL
         value: https://shaharfranses.github.io/RecipeBot

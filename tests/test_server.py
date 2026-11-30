@@ -39,3 +39,27 @@ for to, t in sent: print("---", to); print(t)
 assert len(saved) == 1 and saved[0][1].url == "https://www.instagram.com/reel/DT0MRTbiHyV"
 assert fetches == [False, True], fetches  # short caption -> caption first, then video
 print("OK")
+
+# --- Telegram ---
+os.environ["TELEGRAM_TOKEN"] = "123:abc"
+import telegram
+tg_sent = []
+telegram.send_text = lambda chat, t: tg_sent.append((chat, t))
+server.telegram.send_text = telegram.send_text
+hdr = {"X-Telegram-Bot-Api-Secret-Token": telegram.secret()}
+def tg(user, text, mid):
+    return c.post("/telegram", json={"message": {"message_id": mid, "from": {"id": user}, "chat": {"id": user}, "text": text}}, headers=hdr)
+
+assert c.post("/telegram", json={}, headers={"X-Telegram-Bot-Api-Secret-Token": "nope"}).status_code == 401
+server.ALLOWED_TELEGRAM.clear()
+tg(555, "hi", 1)
+assert "555" in tg_sent[-1][1]                     # not configured: tells the user their id
+server.ALLOWED_TELEGRAM.add("555")
+tg(777, "https://www.instagram.com/reel/XYZ/", 2)
+assert tg_sent[-1][0] == "777" and "777" in tg_sent[-1][1]   # stranger: told it's private
+n = len(saved)
+tg(555, "https://www.instagram.com/reel/NEWREEL1/", 3)
+tg(555, "https://www.instagram.com/reel/NEWREEL1/", 3)     # duplicate update ignored
+assert len(saved) == n + 1 and saved[-1][1].url == "https://www.instagram.com/reel/NEWREEL1"
+assert tg_sent[-1][0] == "555" and "עוגת שוקולד" in tg_sent[-1][1]
+print("TELEGRAM OK")
