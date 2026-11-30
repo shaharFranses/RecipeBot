@@ -12,7 +12,11 @@ server.whatsapp.send_text = whatsapp.send_text
 server.storage.find_by_url = lambda u: None
 saved = []
 server.storage.save_recipe = lambda r, reel, added_by="": (saved.append((r, reel)) or {"id": "abc"})
-server.fetch_reel = lambda u: Reel(url=u, caption="cap", author="a", thumbnail=None, video_path=None)
+fetches = []
+def fake_fetch(u, download_video=True):
+    fetches.append(download_video)
+    return Reel(url=u, caption="cap", author="a", thumbnail=None, video_path=None)
+server.fetch_reel = fake_fetch
 server.extract_recipe = lambda reel: Recipe(is_recipe=True, title="עוגת שוקולד", description="", servings="8", total_time="45 דקות",
     ingredients=[Ingredient(item="קמח", amount="2 כוסות")], steps=["לערבב", "לאפות"], tags=["קינוח"])
 
@@ -33,4 +37,5 @@ post("972500000000", "שלום", "m3")
 print("saved url:", saved[0][1].url)
 for to, t in sent: print("---", to); print(t)
 assert len(saved) == 1 and saved[0][1].url == "https://www.instagram.com/reel/DT0MRTbiHyV"
+assert fetches == [False, True], fetches  # short caption -> caption first, then video
 print("OK")

@@ -20,6 +20,7 @@ app = FastAPI()
 
 # Only these numbers may use the bot (comma-separated, international format, no +).
 ALLOWED = {n.strip().lstrip("+") for n in os.environ.get("ALLOWED_NUMBERS", "").split(",") if n.strip()}
+CAPTION_ENOUGH = 250  # characters; a caption this long usually holds the whole recipe
 SITE_URL = os.environ.get("SITE_URL", "").rstrip("/")
 
 # Meta retries webhooks; remember recent message ids so a recipe isn't processed twice.
@@ -68,7 +69,11 @@ def handle_message(sender: str, text: str) -> None:
 
     whatsapp.send_text(sender, "⏳ קיבלתי! מחלצת את המתכון, זה לוקח בערך דקה...")
     try:
-        reel = fetch_reel(url)
+        # Most cooking reels have the full recipe in the caption. Reading just the
+        # caption takes seconds; only download the video when the caption is short.
+        reel = fetch_reel(url, download_video=False)
+        if len(reel.caption) < CAPTION_ENOUGH:
+            reel = fetch_reel(url)
     except ReelError as e:
         log.warning("reel fetch failed for %s: %s", url, e)
         whatsapp.send_text(
